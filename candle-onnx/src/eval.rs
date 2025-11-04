@@ -794,6 +794,49 @@ fn simple_eval_(
                 let output = a.broadcast_lt(b)?;
                 values.insert(node.output[0].clone(), output);
             }
+            // https://github.com/onnx/onnx/blob/main/docs/Operators.md#LayerNormalization
+            "LayerNormalization" => {
+                let input = get(&node.input[0])?;
+                let scale = get(&node.input[1])?;  // gamma
+                let bias = get(&node.input[2])?;   // beta
+
+                // Get attributes
+                let epsilon = get_attr_opt::<f32>(node, "epsilon")?
+                    .copied()
+                    .unwrap_or(1e-5);
+                let axis = get_attr_opt::<i64>(node, "axis")?
+                    .copied()
+                    .unwrap_or(-1);
+
+                // Normalize along the specified axis
+                let rank = input.rank();
+                let norm_axis = if axis < 0 {
+                    (rank as i64 + axis) as usize
+                } else {
+                    axis as usize
+                };
+
+                // Calculate mean along normalization axis
+                let mean = input.mean_keepdim(norm_axis)?;
+
+                // Calculate variance: mean((input - mean)^2)
+                let variance = input
+                    .broadcast_sub(&mean)?
+                    .sqr()?
+                    .mean_keepdim(norm_axis)?;
+
+                // Normalize: (input - mean) / sqrt(variance + epsilon)
+                let normalized = input
+                    .broadcast_sub(&mean)?
+                    .broadcast_div(&(variance + epsilon as f64)?.sqrt()?)?;
+
+                // Scale and shift: normalized * scale + bias
+                let output = normalized
+                    .broadcast_mul(scale)?
+                    .broadcast_add(bias)?;
+
+                values.insert(node.output[0].clone(), output);
+            }
             // https://github.com/onnx/onnx/blob/main/docs/Operators.md#Log
             "Log" => {
                 let a = get(&node.input[0])?;
